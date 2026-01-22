@@ -4,9 +4,9 @@
   "description": "Backend API for expiring job offer links",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js",
+    "start": "node init && node server.js",
     "cron": "node services/cronJobs.js",
-    "dev": "pm2 start ecosystem.config.js",
+    "dev": "node init && pm2 start ecosystem.config.js",
     "stop": "pm2 stop all",
     "restart": "pm2 restart all",
     "logs": "pm2 logs",
