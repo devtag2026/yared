@@ -1,6 +1,7 @@
 require('dotenv').config();
 
 const express = require('express');
+
 const bodyParser = require('body-parser');
 const mongoose = require('mongoose');
 
@@ -20,11 +21,14 @@ const respondRoutes = require('./routes/respond');
 const expireJobRoutes = require('./routes/expireJob');
 const tallyRoutes = require('./routes/tally');
 const stripeRoutes = require('./routes/stripe');
-
+const formCustomerRoutes = require('./routes/formCustomer');
+const cleanerIntakeRoutes = require('./routes/cleanerIntake');
+const livePricingRoutes = require('./routes/livePricing');
 const app = express();
 
 // --- MIDDLEWARE ---
 app.use(bodyParser.json());
+app.use(bodyParser.urlencoded({ extended: true }));
 
 // --- MONGODB CONNECTION ---
 mongoose.connect(config.MONGODB_URI)
@@ -41,6 +45,10 @@ app.use('/api', respondRoutes);
 app.use('/api', expireJobRoutes);
 app.use('/api', tallyRoutes);
 app.use('/api', stripeRoutes);
+app.use('/api/form', formCustomerRoutes);
+app.use('/api/cleaner', cleanerIntakeRoutes);
+app.use('/api/livePricing', livePricingRoutes);
+
 
 // --- HEALTH CHECK ENDPOINT ---
 app.get('/health', async (req, res) => {
@@ -66,11 +74,11 @@ app.get('/health', async (req, res) => {
 // Or manually: npm start (api only) and npm run cron (cron service only)
 
 // --- GRACEFUL SHUTDOWN ---
-process.on('SIGTERM', async () => {
-    console.log('SIGTERM received, closing MongoDB connection...');
-    await mongoose.connection.close();
-    process.exit(0);
-});
+// process.on('SIGTERM', async () => {
+//     console.log('SIGTERM received, closing MongoDB connection...');
+//     await mongoose.connection.close();
+//     process.exit(0);
+// });
 
 // --- START SERVER ---
 if (require.main === module) {

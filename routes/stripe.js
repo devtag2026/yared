@@ -24,4 +24,11 @@ router.get('/payment-success', async (req, res) => {
     }
 });
 
+router.get('/payment-cancelled', (req, res) => {
+    res.setHeader('Content-Type', 'text/html');
+    res.status(200).send(
+        '<!DOCTYPE html><html><body><p>Payment was cancelled. You have not been charged.</p></body></html>'
+    );
+});
+
 module.exports = router;
