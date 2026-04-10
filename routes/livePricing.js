@@ -19,6 +19,18 @@ let lastError = null;
 // ============================================
 
 /**
+ * Extracts only digits from a string and returns as a number.
+ * Useful for fields like "3 beds" or "2 bathrooms".
+ */
+function cleanNumber(val) {
+  if (val === null || val === undefined || val === '') return null;
+  if (typeof val === 'number') return val;
+  const match = val.toString().match(/\d+/);
+  return match ? parseInt(match[0], 10) : null;
+}
+
+
+/**
  * Build the Extras JSON object from WPForms data.
  * Only includes non-empty sections relevant to the cleaning type.
  */
@@ -80,10 +92,11 @@ function buildExtras(data) {
   // --- Airbnb-specific fields ---
   const airbnbFields = {};
   if (data.linen_change) airbnbFields.linen_change = data.linen_change;
-  if (data.no_of_beds) airbnbFields.no_of_beds = Number(data.no_of_beds) || data.no_of_beds;
+  if (data.no_of_beds) airbnbFields.no_of_beds = cleanNumber(data.no_of_beds);
   if (data.consumable_restock) airbnbFields.consumable_restock = data.consumable_restock;
   if (data.urgent_sameday) airbnbFields.urgent_sameday = data.urgent_sameday;
-  if (data.amount) airbnbFields.amount = Number(data.amount) || data.amount;
+  if (data.amount) airbnbFields.amount = cleanNumber(data.amount);
+
 
   if (Object.keys(airbnbFields).length > 0) {
     extras.airbnb = airbnbFields;
@@ -92,9 +105,10 @@ function buildExtras(data) {
   // --- Office-specific fields ---
   const officeFields = {};
   if (data.office_size) officeFields.office_size = data.office_size;
-  if (data.no_of_washrooms) officeFields.no_of_washrooms = Number(data.no_of_washrooms) || data.no_of_washrooms;
+  if (data.no_of_washrooms) officeFields.no_of_washrooms = cleanNumber(data.no_of_washrooms);
   if (data.kitchenette_area) officeFields.kitchenette_area = data.kitchenette_area;
   if (data.internal_glass) officeFields.internal_glass = data.internal_glass;
+
 
   if (Object.keys(officeFields).length > 0) {
     extras.office = officeFields;
@@ -148,9 +162,10 @@ function buildSubmissionRowWPForms(data) {
     'Phone number': data.phone || null,
     'Postal code': data.post_code || null,
     'Cleaning Type': data.cleaning_type || null,
-    'No of Bedrooms': data.no_of_bedrooms || null,
-    'No of Bathrooms': bathrooms ? (isNaN(Number(bathrooms)) ? null : Number(bathrooms)) : null,
+    'No of Bedrooms': cleanNumber(data.no_of_bedrooms),
+    'No of Bathrooms': cleanNumber(data.no_of_bathrooms),
     'Extras': buildExtras(data),
+
     'Preferred Date': extractDate(data.date),
     'Time preference': data.time_preference || null,
     'Quote': extractQuote(data),
