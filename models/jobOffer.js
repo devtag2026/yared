@@ -22,7 +22,8 @@ const jobOfferSchema = new mongoose.Schema({
 });
 
 // Create indexes
-jobOfferSchema.index({ token: 1 }, { unique: true });
+// Commented out: token index already created by `unique: true` in schema definition (line 4)
+// jobOfferSchema.index({ token: 1 }, { unique: true });
 jobOfferSchema.index({ cleanerId: 1 });
 jobOfferSchema.index({ status: 1 });
 jobOfferSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 }); // TTL Index

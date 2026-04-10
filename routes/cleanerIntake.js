@@ -188,18 +188,31 @@ function buildCleanerRowWPForms(data) {
     else if (years.includes('5+')) experienceScore = 6;
   }
 
-  // Parse availability into a single string
-  const availabilities = [];
-  const fieldsToCheck = [
-    'anytime_check', 'anytime_flexible', 'anytime_morning', 'anytimr_afternoon', 
-    'monday_check', 'tuesday_check', 'wednesday_check', 'thursday_check', 
-    'friday_check', 'saturday_check', 'sunday_check'
-  ];
-  
-  for (const field of fieldsToCheck) {
-    if (data[field]) availabilities.push(data[field]);
+  // Parse availability into a JSON object per day
+  const availability = {};
+  const days = ['anytime', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+
+  for (const day of days) {
+    // Fix the typo in anytime afternoon field name from WPForms
+    const afternoonKey = day === 'anytime' ? 'anytimr_afternoon' : `${day}_afternoon`;
+    const flexibleKey = day === 'monday' ? 'moday_flexible' : `${day}_flexible`;
+
+    const check = data[`${day}_check`] || '';
+    const flexible = data[flexibleKey] || '';
+    const morning = data[`${day}_morning`] || '';
+    const afternoon = data[afternoonKey] || '';
+
+    // Only include the day if it's checked or any time slot is selected
+    if (check || flexible || morning || afternoon) {
+      availability[day] = {
+        day: check,
+        flexible: flexible,
+        morning: morning,
+        afternoon: afternoon,
+      };
+    }
   }
-  
+
   // Format specific fields (remove || separators)
   const formatMulti = (val) => val ? val.split('||').filter(item => item.trim() !== '').join(', ') : '';
 
@@ -210,7 +223,7 @@ function buildCleanerRowWPForms(data) {
     'Registration Date': new Date().toISOString().split('T')[0],
     'Areas Covered': formatMulti(data.areas_covered),
     'Service Area': null,
-    'Availability': availabilities.join(', '),
+    'Availability': Object.keys(availability).length > 0 ? JSON.stringify(availability) : null,
     'Job Types Preferred': formatMulti(data.Job_type_preferred),
     'Years of Experience': data.years_of_experience,
     'Photo id': Array.isArray(data.photo_id) ? data.photo_id[0] : data.photo_id,
