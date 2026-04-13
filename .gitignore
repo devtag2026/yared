@@ -1,6 +1,4 @@
 # Environment variables
-.env
-.env.local
 .env.*.local
 
 # Dependencies
@@ -17,7 +15,6 @@ npm-debug.log*
 .pm2/
 
 # IDE
-.vscode/
 .idea/
 *.swp
 *.swo
@@ -25,3 +22,4 @@ npm-debug.log*
 # OS
 .DS_Store
 Thumbs.db
+config.bat

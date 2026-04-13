@@ -262,11 +262,11 @@ router.post('/webhook', async (req, res) => {
     
     console.log('[cleaner-webhook] Built row:', JSON.stringify(row, null, 2));
 
-    // Validate required field
     if (!row['Name']) {
       console.error('[cleaner-webhook] Missing required field: Name');
-      lastError = 'Missing required field: Name';
-      return res.status(200).json({ success: false, error: 'Missing required field: Name' });
+      const errMsg = 'We could not process your application because the name field was missing. Please go back and fill in the form again.';
+      lastError = errMsg;
+      return res.status(200).json({ success: false, error: errMsg });
     }
 
     // Insert to Supabase
@@ -277,10 +277,11 @@ router.post('/webhook', async (req, res) => {
 
     if (insertError) {
       console.error('[cleaner-webhook] Supabase insert error:', JSON.stringify(insertError, null, 2));
+      const errMsg = 'We were unable to save your application at this time. Please try submitting the form again in a few minutes.';
       lastError = insertError;
       return res.status(200).json({ 
         success: false, 
-        error: 'Database insert failed',
+        error: errMsg,
         details: insertError.message
       });
     }
@@ -295,8 +296,9 @@ router.post('/webhook', async (req, res) => {
 
   } catch (err) {
     console.error('[cleaner-webhook] Error:', err);
+    const errMsg = 'Something went wrong while processing your application. Please try again in a few minutes. If this keeps happening, please contact us directly.';
     lastError = err.message;
-    return res.status(200).json({ success: false, error: err.message });
+    return res.status(200).json({ success: false, error: errMsg });
   }
 });
 

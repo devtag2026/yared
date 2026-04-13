@@ -6,14 +6,6 @@ const Stripe = require('stripe');
 
 const stripe = config.STRIPE_SECRET_KEY ? new Stripe(config.STRIPE_SECRET_KEY) : null;
 
-// In-memory store for pending submissions (use Redis in production)
-const pendingSubmissions = new Map();
-
-// Store last payload for debugging
-let lastWPFormsPayload = null;
-let lastBuiltRow = null;
-let lastError = null;
-
 // ============================================
 // HELPER FUNCTIONS
 // ============================================
@@ -130,7 +122,7 @@ function extractQuote(data) {
     || data.total_quote_office
     || null;
 
-  return quote ? quote.replace('£', '').trim() : null;
+  return quote ? quote.replace(/£|&pound;/g, '').replace(/,/g, '').trim() : null;
 }
 
 /**
@@ -180,32 +172,27 @@ function buildSubmissionRowWPForms(data) {
 }
 
 // ============================================
-// ROUTE 1: WEBHOOK - Receives WPForms data (background)
+// ROUTE 1: CREATE CHECKOUT - Called by processing page
+// Receives form data, inserts to Supabase, creates Stripe session, returns checkout URL
 // ============================================
-router.post('/livePricing-webhook', async (req, res) => {
-  console.log('\n========== 📋 LivePricing Submission Received ==========');
+router.post('/create-checkout', async (req, res) => {
+  console.log('\n========== LivePricing Create Checkout ==========');
   console.log('Timestamp:', new Date().toISOString());
-  console.log('Headers:', JSON.stringify(req.headers, null, 2));
   console.log('Body:', JSON.stringify(req.body, null, 2));
-  console.log('======================================================\n');
-
-  // Store for debugging
-  lastWPFormsPayload = req.body;
-  lastError = null;
+  console.log('=================================================\n');
 
   try {
     const row = buildSubmissionRowWPForms(req.body);
     const submissionId = row['Submission id'];
-    lastBuiltRow = row;
 
-    console.log('[livePricing-webhook] Built row:', JSON.stringify(row, null, 2));
+    console.log('[create-checkout] Built row:', JSON.stringify(row, null, 2));
 
-    // Validate required fields
     if (!row['Name']) {
-      console.error('[livePricing-webhook] Missing required field: Name');
-      lastError = 'Missing required field: Name';
-      pendingSubmissions.set(submissionId, { status: 'error', error: 'Missing required field: Name' });
-      return res.status(200).json({ success: false, error: 'Missing required field: Name' });
+      console.error('[create-checkout] Missing required field: Name');
+      return res.status(400).json({
+        success: false,
+        error: 'We could not process your booking because the name field was missing. Please go back and fill in the form again.'
+      });
     }
 
     // 1. Insert to Supabase
@@ -215,33 +202,35 @@ router.post('/livePricing-webhook', async (req, res) => {
       .select();
 
     if (insertError) {
-      console.error('[livePricing-webhook] Supabase insert error:', JSON.stringify(insertError, null, 2));
-      lastError = insertError;
-      pendingSubmissions.set(submissionId, { status: 'error', error: 'Database insert failed' });
-      return res.status(200).json({
+      console.error('[create-checkout] Supabase insert error:', JSON.stringify(insertError, null, 2));
+      return res.status(500).json({
         success: false,
-        error: 'Database insert failed',
+        error: 'We were unable to save your booking details at this time. Please try submitting the form again in a few minutes.',
         details: insertError.message
       });
     }
 
-    console.log('[livePricing-webhook] Supabase insert successful:', insertedData);
+    console.log('[create-checkout] Supabase insert successful:', insertedData);
 
-    // 2. Create Stripe Checkout Session with dynamic amount
-    const quoteAmount = parseFloat(row['Quote']);
-
+    // 2. Validate Stripe and quote amount
     if (!stripe) {
-      console.warn('[livePricing-webhook] Stripe not configured (STRIPE_SECRET_KEY missing)');
-      pendingSubmissions.set(submissionId, { status: 'error', error: 'Payment system not configured' });
-      return res.status(200).json({ success: false, error: 'Payment system not configured' });
+      console.warn('[create-checkout] Stripe not configured (STRIPE_SECRET_KEY missing)');
+      return res.status(500).json({
+        success: false,
+        error: 'Our payment system is temporarily unavailable. Please try again later or contact us directly to book.'
+      });
     }
 
+    const quoteAmount = parseFloat(row['Quote']);
     if (!quoteAmount || isNaN(quoteAmount) || quoteAmount <= 0) {
-      console.warn('[livePricing-webhook] Invalid quote amount:', row['Quote']);
-      pendingSubmissions.set(submissionId, { status: 'error', error: 'Invalid quote amount' });
-      return res.status(200).json({ success: false, error: 'Invalid quote amount' });
+      console.warn('[create-checkout] Invalid quote amount:', row['Quote']);
+      return res.status(400).json({
+        success: false,
+        error: 'We were unable to calculate a valid quote for your booking. Please try again or contact us for a manual quote.'
+      });
     }
 
+    // 3. Create Stripe Checkout Session
     const cleaningType = row['Cleaning Type'] || 'Cleaning';
     const customerName = row['Name'] || 'Customer';
     const customerEmail = row['Email'];
@@ -255,7 +244,7 @@ router.post('/livePricing-webhook', async (req, res) => {
             name: `${cleaningType} Service`,
             description: `Cleaning service for ${customerName}`,
           },
-          unit_amount: Math.round(quoteAmount * 100), // Stripe uses pence (e.g. £662.50 = 66250)
+          unit_amount: Math.round(quoteAmount * 100),
         },
         quantity: 1,
       }],
@@ -267,36 +256,33 @@ router.post('/livePricing-webhook', async (req, res) => {
       },
     };
 
-    // Pre-fill customer email if available
     if (customerEmail) {
       sessionConfig.customer_email = customerEmail;
     }
 
     const session = await stripe.checkout.sessions.create(sessionConfig);
 
-    console.log('[livePricing-webhook] Stripe session created:', session.url);
-    console.log('[livePricing-webhook] Submission ID:', submissionId);
+    console.log('[create-checkout] Stripe session created:', session.url);
+    console.log('[create-checkout] Submission ID:', submissionId);
 
-    // 3. Store the Stripe URL for the processing page to fetch
-    pendingSubmissions.set(submissionId, {
-      status: 'ready',
+    return res.status(200).json({
+      success: true,
       stripeUrl: session.url,
       submissionId: submissionId,
-      createdAt: Date.now(),
     });
 
-    return res.status(200).json({ success: true, submissionId });
-
   } catch (err) {
-    console.error('[livePricing-webhook] Error:', err);
-    lastError = err.message;
-    return res.status(200).json({ success: false, error: err.message });
+    console.error('[create-checkout] Error:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Something went wrong while processing your booking. Please try again in a few minutes. If this keeps happening, please contact us directly.'
+    });
   }
 });
 
 // ============================================
-// ROUTE 2: PROCESSING PAGE - User sees this while waiting
-// WPForms Confirmation redirects user here after form submit
+// ROUTE 2: PROCESSING PAGE - User lands here after WPForms submit
+// Reads form data from query params, POSTs to /create-checkout, redirects to Stripe
 // ============================================
 router.get('/processing', (req, res) => {
   const html = `
@@ -367,60 +353,56 @@ router.get('/processing', (req, res) => {
   </div>
 
   <script>
-    const CHECK_URL = '/api/livePricing/check-status';
-    let attempts = 0;
-    const maxAttempts = 30; // 30 seconds max wait
+    (function() {
+      var statusEl = document.getElementById('status');
 
-    async function checkStatus() {
-      attempts++;
-      document.getElementById('status').textContent = 'Checking... (' + attempts + ')';
+      // Collect all query params as form data
+      var params = new URLSearchParams(window.location.search);
+      var formData = {};
+      params.forEach(function(value, key) {
+        formData[key] = value;
+      });
 
-      try {
-        const response = await fetch(CHECK_URL);
-        const data = await response.json();
-
-        if (data.status === 'ready' && data.stripeUrl) {
-          document.getElementById('status').textContent = 'Redirecting to payment...';
-          window.location.href = data.stripeUrl;
-          return;
-        }
-
-        if (data.status === 'error') {
-          showError(data.error || 'Something went wrong');
-          return;
-        }
-
-        // Still pending
-        if (attempts >= maxAttempts) {
-          showError('Request timed out. Please try again.');
-          return;
-        }
-
-        // Check again in 1 second
-        setTimeout(checkStatus, 1000);
-
-      } catch (err) {
-        console.error('Check error:', err);
-        if (attempts >= maxAttempts) {
-          showError('Connection error. Please try again.');
-        } else {
-          setTimeout(checkStatus, 1000);
-        }
+      // Check we have data to work with
+      if (!formData.name && !formData.email) {
+        showError('No booking data received. Please go back and submit the form again.');
+        return;
       }
-    }
 
-    function showError(msg) {
-      document.getElementById('spinner').style.display = 'none';
-      document.getElementById('title').textContent = 'Oops!';
-      document.getElementById('title').classList.add('error');
-      document.getElementById('message').textContent = msg;
-      document.getElementById('message').classList.add('error');
-      document.getElementById('status').style.display = 'none';
-      document.getElementById('retryBtn').style.display = 'inline-block';
-    }
+      statusEl.textContent = 'Creating your checkout session...';
 
-    // Start checking after a short delay (give webhook time to process)
-    setTimeout(checkStatus, 2000);
+      fetch('/api/livePricing/create-checkout', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'ngrok-skip-browser-warning': 'true'
+        },
+        body: JSON.stringify(formData)
+      })
+      .then(function(response) { return response.json(); })
+      .then(function(data) {
+        if (data.success && data.stripeUrl) {
+          statusEl.textContent = 'Redirecting to payment...';
+          window.location.href = data.stripeUrl;
+        } else {
+          showError(data.error || 'Something went wrong while creating your checkout session.');
+        }
+      })
+      .catch(function(err) {
+        console.error('Checkout error:', err);
+        showError('We had trouble connecting to our server. Please check your internet connection and try again.');
+      });
+
+      function showError(msg) {
+        document.getElementById('spinner').style.display = 'none';
+        document.getElementById('title').textContent = 'Something Went Wrong';
+        document.getElementById('title').classList.add('error');
+        document.getElementById('message').innerHTML = msg + '<br><br><span style="font-size: 0.85rem; color: #888;">If you continue to experience issues, please contact us at <a href="mailto:info@letgocleaning.co.uk" style="color: #667eea;">info@letgocleaning.co.uk</a></span>';
+        document.getElementById('message').classList.add('error');
+        document.getElementById('status').style.display = 'none';
+        document.getElementById('retryBtn').style.display = 'inline-block';
+      }
+    })();
   </script>
 </body>
 </html>
@@ -428,45 +410,6 @@ router.get('/processing', (req, res) => {
 
   res.setHeader('Content-Type', 'text/html');
   res.send(html);
-});
-
-// ============================================
-// ROUTE 3: CHECK STATUS - Called by processing page
-// ============================================
-router.get('/check-status', (req, res) => {
-  // Find the most recent 'ready' submission
-  let latestReady = null;
-  let latestTime = 0;
-
-  for (const [id, data] of pendingSubmissions.entries()) {
-    if (data.status === 'ready' && data.createdAt > latestTime) {
-      latestTime = data.createdAt;
-      latestReady = { id, ...data };
-    }
-  }
-
-  if (latestReady) {
-    // Clean up after sending
-    pendingSubmissions.delete(latestReady.id);
-    return res.json({
-      status: 'ready',
-      stripeUrl: latestReady.stripeUrl
-    });
-  }
-
-  // Check for errors
-  for (const [id, data] of pendingSubmissions.entries()) {
-    if (data.status === 'error') {
-      pendingSubmissions.delete(id);
-      return res.json({
-        status: 'error',
-        error: data.error
-      });
-    }
-  }
-
-  // Still pending
-  return res.json({ status: 'pending' });
 });
 
 // ============================================
@@ -619,15 +562,5 @@ router.get('/payment-cancelled', (req, res) => {
   res.setHeader('Content-Type', 'text/html');
   res.send(html);
 });
-
-// Cleanup old pending submissions every 60 seconds
-setInterval(() => {
-  const fiveMinutesAgo = Date.now() - 5 * 60 * 1000;
-  for (const [id, data] of pendingSubmissions.entries()) {
-    if (data.createdAt && data.createdAt < fiveMinutesAgo) {
-      pendingSubmissions.delete(id);
-    }
-  }
-}, 60 * 1000);
 
 module.exports = router;

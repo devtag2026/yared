@@ -5,7 +5,7 @@ module.exports = {
       name: 'api-server',
       script: './server.js',
       instances: 1,
-      exec_mode: 'cluster',
+      exec_mode: 'fork',  // Changed from 'cluster': in-memory state (pendingSubmissions) requires single process
       env: {
         NODE_ENV: 'development'
       },
